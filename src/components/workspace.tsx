@@ -407,208 +407,27 @@ function AuthPage({ mode }: { mode: string }) {
                 )}
               </p>
             )}
-            <p className="separator">{t("atau dengan email", "or with email")}</p>
+            <p className="muted">
+              {register
+                ? t("Akun Lamariva dibuat otomatis saat pertama kali masuk dengan Google.", "Your Lamariva account is created the first time you sign in with Google.")
+                : t("Lamariva memakai akun Google untuk masuk. Akun lama dengan email yang sama otomatis tersambung.", "Lamariva uses your Google account to sign in. Existing accounts with the same email are connected automatically.")}
+            </p>
           </>
         )}
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setError("");
-            setMessage("");
-            setBusy(true);
-            try {
-              if (register) {
-                if (!consent)
-                  throw new Error(
-                    t(
-                      "Setujui syarat dan privasi terlebih dahulu.",
-                      "Accept the terms and privacy policy.",
-                    ),
-                  );
-                await api("auth/sign-up/email", "POST", {
-                  name,
-                  email,
-                  password,
-                  consent: true,
-                  callbackURL: "/login",
-                });
-                setMessage(
-                  t(
-                    "Periksa email untuk tautan verifikasi. Jika akun sudah ada, gunakan halaman masuk.",
-                    "Check your email for a verification link. If you already have an account, sign in.",
-                  ),
-                );
-              } else if (forgot) {
-                await api("recovery", "POST", { email });
-                setMessage(
-                  t(
-                    "Jika akun mendukung reset password, instruksi dikirim ke email. Akun Google memakai pemulihan Google.",
-                    "If your account supports password reset, instructions will be sent. Google accounts use Google recovery.",
-                  ),
-                );
-              } else if (reset) {
-                if (password !== confirmPassword)
-                  throw new Error(
-                    t(
-                      "Konfirmasi kata sandi tidak sama.",
-                      "Passwords do not match.",
-                    ),
-                  );
-                await api("reset-password", "POST", {
-                  token: params.get("token") ?? "",
-                  password,
-                });
-                setMessage(
-                  t(
-                    "Kata sandi diubah. Silakan masuk kembali.",
-                    "Password changed. Please sign in again.",
-                  ),
-                );
-              } else {
-                await api("auth/sign-in/email", "POST", {
-                  email,
-                  password,
-                  rememberMe: remember,
-                  callbackURL: "/dashboard",
-                });
-                setUser(await api<User>("me"));
-                router.push("/dashboard");
-              }
-            } catch (err) {
-              setError(authMessage((err as Error).message, t));
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          {register && (
-            <Field label={t("Nama lengkap", "Full name")}>
-              <input
-                required
-                autoComplete="name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </Field>
-          )}
-          {!reset && (
-            <Field label="Email">
-              <input
-                required
-                type="email"
-                autoComplete="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-            </Field>
-          )}
-          {!forgot && (
-            <>
-              <Field label={t("Kata sandi", "Password")}>
-                <div className="password-field">
-                  <input
-                    required
-                    minLength={register || reset ? 12 : 1}
-                    maxLength={128}
-                    type={show ? "text" : "password"}
-                    aria-label={t("Kata sandi", "Password")}
-                    autoComplete={
-                      register || reset ? "new-password" : "current-password"
-                    }
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                  />
-                  <button
-                    type="button"
-                    aria-label={
-                      show
-                        ? t("Sembunyikan kata sandi", "Hide password")
-                        : t("Tampilkan kata sandi", "Show password")
-                    }
-                    onClick={() => setShow((v) => !v)}
-                  >
-                    {show ? t("Tutup", "Hide") : t("Lihat", "Show")}
-                  </button>
-                </div>
-              </Field>
-              {(register || reset) && (
-                <small>
-                  {t("Minimal 12 karakter.", "At least 12 characters.")}
-                </small>
+        {(register || mode === "login") && !site?.googleAvailable && (
+          <p className="muted">{t("Login Google sedang tidak tersedia. Coba lagi beberapa saat lagi.", "Google sign-in is unavailable right now. Please try again later.")}</p>
+        )}
+        {(forgot || reset) && (
+          <>
+            <p className="muted">
+              {t(
+                "Lamariva sekarang hanya memakai Masuk dengan Google, jadi kata sandi tidak diperlukan lagi.",
+                "Lamariva now only uses Sign in with Google, so no password is needed.",
               )}
-            </>
-          )}
-          {reset && (
-            <Field label={t("Ulangi kata sandi", "Confirm password")}>
-              <input
-                required
-                type="password"
-                minLength={12}
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-              />
-            </Field>
-          )}
-          {register && (
-            <label className="check">
-              <input
-                required
-                type="checkbox"
-                checked={consent}
-                onChange={(e) => setConsent(e.target.checked)}
-              />
-              <span>
-                {t("Saya menyetujui", "I agree to the")}{" "}
-                <Link href="/terms">{t("Syarat", "Terms")}</Link> &{" "}
-                <Link href="/privacy">{t("Privasi", "Privacy")}</Link>.
-              </span>
-            </label>
-          )}
-          {mode === "login" && (
-            <div className="section-heading">
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={remember}
-                  onChange={(e) => setRemember(e.target.checked)}
-                />
-                {t("Ingat saya", "Remember me")}
-              </label>
-              <Link href="/forgot-password">
-                {t("Lupa kata sandi?", "Forgot password?")}
-              </Link>
-            </div>
-          )}
-          <button
-            className="primary full"
-            disabled={busy || (register && site?.registrations === false)}
-          >
-            {busy
-              ? t("Memproses…", "Processing…")
-              : register
-                ? t("Daftar dengan email", "Register with email")
-                : forgot
-                  ? t("Kirim tautan reset", "Send reset link")
-                  : reset
-                    ? t("Simpan kata sandi", "Save password")
-                    : t("Masuk", "Sign in")}
-          </button>
-        </form>
-        <p className="auth-switch">
-          {register ? (
-            <Link href="/login">
-              {t("Sudah punya akun? Masuk", "Already have an account? Sign in")}
-            </Link>
-          ) : mode === "login" ? (
-            <Link href="/register">
-              {t("Belum punya akun? Daftar", "No account yet? Register")}
-            </Link>
-          ) : (
-            <Link href="/login">
-              {t("Kembali ke halaman masuk", "Back to sign in")}
-            </Link>
-          )}
-        </p>
+            </p>
+            <p className="auth-switch"><Link href="/login">{t("Masuk dengan Google", "Sign in with Google")}</Link></p>
+          </>
+        )}
       </section>
     </div>
   );

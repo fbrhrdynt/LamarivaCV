@@ -93,6 +93,9 @@ export const auth = betterAuth({
         const h = ctx.request?.headers ?? ctx.headers;
         if (current) orvaEvent({ kind: "logout", userId: current.user.id, email: current.user.email, name: current.user.name, ip: headerIp(h), userAgent: h?.get("user-agent") });
       }
+      // Lamariva signs in with Google only (decided 2026-12-12).
+      if (ctx.path === "/sign-in/email" || ctx.path === "/sign-up/email")
+        throw new APIError("FORBIDDEN", { message: "Gunakan Masuk dengan Google." });
       if (ctx.path === "/sign-up/email" && ctx.body?.consent !== true)
         throw new APIError("BAD_REQUEST", {
           message: "Persetujuan Terms dan Privacy diperlukan.",
