@@ -1,5 +1,4 @@
 "use client";
-import {FebroLogin} from "./febro-login";
 import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -283,7 +282,7 @@ export function Workspace({ path }: { path: string[] }) {
             {content}
           </main>
           <footer className="public-footer">
-            <p>{site?.footer ?? "© 2026 Febro Space"}</p>
+            <p>{site?.footer ?? "© 2026 LogiSource Digital"}</p>
             <nav>
               <Link href="/about">{t("Tentang", "About")}</Link>
               <Link href="/contact">{t("Kontak", "Contact")}</Link>
@@ -296,6 +295,21 @@ export function Workspace({ path }: { path: string[] }) {
     </>
   );
 }
+/** Sign-in/up errors from Better Auth in the user's language. */
+function authMessage(message: string, t: (id: string, en: string) => string) {
+  const m = message.toLowerCase();
+  if (m.includes("invalid email or password")) return t("Email atau kata sandi salah.", "Incorrect email or password.");
+  if (m.includes("email not verified") || m.includes("email is not verified")) return t("Email belum diverifikasi. Kami sudah mengirim ulang tautan verifikasi; cek inbox dan folder spam.", "Email not verified. We sent the verification link again; check your inbox and spam folder.");
+  if (m.includes("already exists")) return t("Email ini sudah terdaftar. Silakan masuk, atau gunakan Lupa kata sandi.", "This email is already registered. Sign in or reset your password.");
+  if (m.includes("too many") || m.includes("rate limit")) return t("Terlalu banyak percobaan. Tunggu satu menit lalu coba lagi.", "Too many attempts. Wait a minute and try again.");
+  if (m.includes("registration is closed")) return t("Pendaftaran sedang ditutup.", "Registration is currently closed.");
+  if (m.includes("suspended")) return t("Akun ini dinonaktifkan. Hubungi admin Lamariva.", "This account is suspended. Contact the Lamariva admin.");
+  if (m.includes("google login is disabled")) return t("Login Google sedang dinonaktifkan.", "Google sign-in is disabled.");
+  if (m.includes("password is too short")) return t("Kata sandi minimal 12 karakter.", "Password must be at least 12 characters.");
+  if (m.includes("invalid email")) return t("Format email tidak valid.", "Invalid email address.");
+  return message;
+}
+
 function AuthPage({ mode }: { mode: string }) {
   const { t, site, setUser } = useApp();
   const router = useRouter(),
@@ -345,16 +359,57 @@ function AuthPage({ mode }: { mode: string }) {
         <Notice
           text={
             params.get("error")
-              ? t(
-                  "Tautan atau proses autentikasi tidak berhasil. Coba lagi.",
-                  "The link or authentication process failed. Please try again.",
-                )
+              ? params.get("error") === "google" || /account|link|oauth|state/i.test(params.get("error") ?? "")
+                ? t(
+                    "Login Google belum berhasil. Coba lagi; bila akun Anda dibuat dengan email dan kata sandi, masuk dengan cara itu lalu hubungkan Google di pengaturan akun.",
+                    "Google sign-in did not complete. Try again; if your account uses email and password, sign in that way and connect Google in account settings.",
+                  )
+                : t(
+                    "Tautan atau proses autentikasi tidak berhasil. Coba lagi.",
+                    "The link or authentication process failed. Please try again.",
+                  )
               : ""
           }
           error
         />
         <Notice text={error} error />
         <Notice text={message} />
+        {(register || mode === "login") && site?.googleAvailable && (
+          <>
+            <button
+              type="button"
+              className="full google-button"
+              disabled={busy}
+              onClick={async () => {
+                setError("");
+                setBusy(true);
+                try {
+                  const result = await api<{ url: string }>(
+                    "auth/sign-in/social",
+                    "POST",
+                    { provider: "google", callbackURL: "/dashboard", errorCallbackURL: "/login?error=google" },
+                  );
+                  window.location.assign(result.url);
+                } catch (e) {
+                  setError(authMessage((e as Error).message, t));
+                  setBusy(false);
+                }
+              }}
+            >
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>
+              {register ? t("Daftar dengan Google", "Sign up with Google") : t("Masuk dengan Google", "Sign in with Google")}
+            </button>
+            {register && (
+              <p className="muted">
+                {t(
+                  "Dengan mendaftar lewat Google, Anda menyetujui Syarat dan Kebijakan Privasi.",
+                  "By signing up with Google you accept the Terms and Privacy Policy.",
+                )}
+              </p>
+            )}
+            <p className="separator">{t("atau dengan email", "or with email")}</p>
+          </>
+        )}
         <form
           onSubmit={async (e) => {
             e.preventDefault();
@@ -420,7 +475,7 @@ function AuthPage({ mode }: { mode: string }) {
                 router.push("/dashboard");
               }
             } catch (err) {
-              setError((err as Error).message);
+              setError(authMessage((err as Error).message, t));
             } finally {
               setBusy(false);
             }
@@ -539,38 +594,6 @@ function AuthPage({ mode }: { mode: string }) {
                     : t("Masuk", "Sign in")}
           </button>
         </form>
-        <FebroLogin />
-        {(register || mode === "login") && site?.googleAvailable && (
-          <>
-            <p className="separator">{t("atau", "or")}</p>
-            <button
-              className="full"
-              disabled={busy || (register && !consent)}
-              onClick={async () => {
-                setBusy(true);
-                try {
-                  const result = await api<{ url: string }>(
-                    "auth/sign-in/social",
-                    "POST",
-                    { provider: "google", callbackURL: "/dashboard" },
-                  );
-                  window.location.assign(result.url);
-                } catch (e) {
-                  setError((e as Error).message);
-                  setBusy(false);
-                }
-              }}
-            >
-              {t("Lanjutkan dengan Google", "Continue with Google")}
-            </button>
-            <p className="muted">
-              {t(
-                "Dengan melanjutkan, Anda menyetujui Syarat dan Kebijakan Privasi.",
-                "By continuing you accept the Terms and Privacy Policy.",
-              )}
-            </p>
-          </>
-        )}
         <p className="auth-switch">
           {register ? (
             <Link href="/login">
@@ -919,8 +942,8 @@ function PublicPage({ page }: { page: string }) {
         <>
           <p>
             {t(
-              "Lamariva dikembangkan oleh Febro Space untuk membantu pencari kerja menyiapkan dokumen lamaran dan mencatat proses melamar.",
-              "Lamariva is developed by Febro Space to help job seekers prepare documents and track applications.",
+              "Lamariva dikembangkan oleh LogiSource Digital untuk membantu pencari kerja menyiapkan dokumen lamaran dan mencatat proses melamar.",
+              "Lamariva is developed by LogiSource Digital to help job seekers prepare documents and track applications.",
             )}
           </p>
           <p>

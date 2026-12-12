@@ -1,9 +1,10 @@
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
-import { APIError, createAuthMiddleware } from "better-auth/api";
+import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { db } from "./db";
 import { sendMail } from "./mail";
 import { settings } from "./settings";
+import { orvaEvent, methodOf, headerIp } from "./orva-events";
 export const auth = betterAuth({
   appName: "Lamariva",
   baseURL: process.env.APP_URL ?? "http://localhost:3035",
@@ -45,10 +46,13 @@ export const auth = betterAuth({
         }
       : {},
   account: {
+    // Google confirms the email address, and local accounts must verify theirs,
+    // so a Google sign-in may link to the existing account with that email
+    // (needed for accounts first created through the former Febro Space login).
     accountLinking: {
       enabled: true,
-      trustedProviders: [],
-      disableImplicitLinking: true,
+      trustedProviders: ["google"],
+      disableImplicitLinking: false,
       allowDifferentEmails: false,
     },
   },
@@ -75,7 +79,20 @@ export const auth = betterAuth({
     },
   },
   hooks: {
+    // Failed sign-ins and sign-outs for the ORVA activity log.
+    after: createAuthMiddleware(async (ctx) => {
+      const returned = ctx.context.returned as { statusCode?: number; status?: string } | undefined;
+      const failed = returned instanceof APIError || (returned && typeof returned === "object" && "statusCode" in returned && Number(returned.statusCode) >= 400);
+      const headers = ctx.request?.headers ?? ctx.headers;
+      if (ctx.path === "/sign-in/email" && failed)
+        orvaEvent({ kind: "login_failed", email: String(ctx.body?.email ?? "").slice(0, 254), method: "email", ip: headerIp(headers), userAgent: headers?.get("user-agent"), detail: String((returned as APIError)?.message ?? "").slice(0, 120) });
+    }),
     before: createAuthMiddleware(async (ctx) => {
+      if (ctx.path === "/sign-out") {
+        const current = await getSessionFromCtx(ctx).catch(() => null);
+        const h = ctx.request?.headers ?? ctx.headers;
+        if (current) orvaEvent({ kind: "logout", userId: current.user.id, email: current.user.email, name: current.user.name, ip: headerIp(h), userAgent: h?.get("user-agent") });
+      }
       if (ctx.path === "/sign-up/email" && ctx.body?.consent !== true)
         throw new APIError("BAD_REQUEST", {
           message: "Persetujuan Terms dan Privacy diperlukan.",
@@ -100,6 +117,10 @@ export const auth = betterAuth({
             });
           return { data: { ...user, consentAt: new Date() } };
         },
+        after: async (user, ctx) => {
+          const h = ctx?.request?.headers ?? ctx?.headers;
+          orvaEvent({ kind: "signup", userId: user.id, email: user.email, name: user.name, method: methodOf(ctx?.path), ip: headerIp(h), userAgent: h?.get("user-agent") });
+        },
       },
     },
     session: {
@@ -109,6 +130,10 @@ export const auth = betterAuth({
           if (u?.suspended)
             throw new APIError("FORBIDDEN", { message: "Account suspended." });
           return { data: session };
+        },
+        after: async (session, ctx) => {
+          const u = await db.user.findUnique({ where: { id: session.userId } });
+          orvaEvent({ kind: "login", userId: session.userId, email: u?.email, name: u?.name, method: methodOf(ctx?.path), ip: session.ipAddress, userAgent: session.userAgent });
         },
       },
     },

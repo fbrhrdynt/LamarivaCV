@@ -34,6 +34,7 @@ import {
 } from "@/lib/job-tools";
 import { syncProvider, endpoint } from "@/providers/jobs";
 import { auth } from "@/lib/auth";
+import { orvaActive, headerIp } from "@/lib/orva-events";
 import { aiAvailable, writingProvider } from "@/providers/ai";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -495,7 +496,8 @@ async function handle(
       return json(result);
     }
     if (resource === "me") {
-      if (method === "GET")
+      if (method === "GET") {
+        orvaActive({ userId: user.id, email: user.email, name: user.name, ip: headerIp(req.headers), userAgent: req.headers.get("user-agent"), path: req.headers.get("referer")?.replace(/^https?:\/\/[^/]+/, "") ?? "" });
         return json({
           id: user.id,
           name: user.name,
@@ -506,6 +508,7 @@ async function handle(
           locale: user.locale,
           defaultTemplateId: user.defaultTemplateId,
         });
+      }
       if (method === "PATCH") {
         const b = z
           .object({

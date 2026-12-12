@@ -575,6 +575,28 @@
   color: var(--muted);
   font-size: 14px;
 }
+.auth-form .google-button + .muted,
+.auth-form .google-button + .separator { margin-top: 10px; }
+.auth-form .google-button ~ .separator {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 18px 0 14px;
+}
+.auth-form .google-button ~ .separator::before,
+.auth-form .google-button ~ .separator::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--line, #d9dee5);
+}
+.google-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 46px;
+  font-weight: 650;
+}
 .auth-switch {
   font-size: 14px;
   margin: 24px 0 0;
