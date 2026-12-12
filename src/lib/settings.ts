@@ -26,7 +26,7 @@ export const settingsSchema = z.object({
     ),
   announcement: z.string().max(500).default(""),
   defaultLanguage: z.enum(["id", "en"]).default("id"),
-  footer: z.string().max(180).default("© 2026 LogiSource Digital"),
+  footer: z.string().max(180).default("© 2026 Febro Space"),
   privacy: z.string().max(20000).default(""),
   terms: z.string().max(20000).default(""),
   pages: z

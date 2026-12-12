@@ -124,6 +124,7 @@ export const applicationSchema = z.object({
     .string()
     .regex(/^$|^\d{4}-\d{2}-\d{2}$/)
     .default(""),
+  interviewDate: z.string().regex(/^$|^\d{4}-\d{2}-\d{2}$/).default(""),
   followUpDate: z
     .string()
     .regex(/^$|^\d{4}-\d{2}-\d{2}$/)

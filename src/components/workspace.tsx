@@ -283,7 +283,7 @@ export function Workspace({ path }: { path: string[] }) {
             {content}
           </main>
           <footer className="public-footer">
-            <p>{site?.footer ?? "© 2026 LogiSource Digital"}</p>
+            <p>{site?.footer ?? "© 2026 Febro Space"}</p>
             <nav>
               <Link href="/about">{t("Tentang", "About")}</Link>
               <Link href="/contact">{t("Kontak", "Contact")}</Link>
@@ -919,8 +919,8 @@ function PublicPage({ page }: { page: string }) {
         <>
           <p>
             {t(
-              "Lamariva dikembangkan oleh LogiSource Digital untuk membantu pencari kerja menyiapkan dokumen lamaran dan mencatat proses melamar.",
-              "Lamariva is developed by LogiSource Digital to help job seekers prepare documents and track applications.",
+              "Lamariva dikembangkan oleh Febro Space untuk membantu pencari kerja menyiapkan dokumen lamaran dan mencatat proses melamar.",
+              "Lamariva is developed by Febro Space to help job seekers prepare documents and track applications.",
             )}
           </p>
           <p>

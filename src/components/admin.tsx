@@ -31,6 +31,21 @@ type Provider = {
   intervalHours: number;
   lastSyncAt?: string;
   lastError?: string;
+  endpoint?: string;
+  authentication?: string;
+  health?: string;
+  importedCount?: number;
+  lastFailedAt?: string;
+  nextAttemptAt?: string;
+  credentialConfigured?: boolean;
+  credentials?: { app_id: string; app_key: string };
+  runs?: {
+    id: string;
+    status: string;
+    count: number;
+    error: string;
+    startedAt: string;
+  }[];
 };
 type Event = {
   id: string;
@@ -640,13 +655,54 @@ function AdminProviders({ act }: { act: Act }) {
                       ? new Date(p.lastSyncAt).toLocaleString()
                       : t("Belum sinkron", "Never synced")}
                   </small>
+                  <small>
+                    {p.endpoint} · Auth: {p.authentication} · {p.health} ·
+                    Imported: {p.importedCount ?? 0}
+                  </small>
+                  {p.kind === "adzuna" && (
+                    <small>
+                      {p.credentialConfigured
+                        ? "Credentials configured"
+                        : "Configuration required"}
+                    </small>
+                  )}
+                  {p.lastFailedAt && (
+                    <small>
+                      Last failure: {new Date(p.lastFailedAt).toLocaleString()}
+                    </small>
+                  )}
+                  {p.nextAttemptAt && (
+                    <small>
+                      Retry after: {new Date(p.nextAttemptAt).toLocaleString()}
+                    </small>
+                  )}
+                  <details>
+                    <summary>Sync history</summary>
+                    {p.runs?.map((r) => (
+                      <p key={r.id}>
+                        {r.startedAt} · {r.status} · {r.count} · {r.error}
+                      </p>
+                    ))}
+                  </details>
                   {p.lastError && <p className="error">{p.lastError}</p>}
                 </div>
                 <button onClick={() => setEdit(p)}>Edit</button>
                 <button
                   disabled={!p.active}
                   onClick={() =>
-                    void act("admin/sync", "POST", { id: p.id }).catch(() => {})
+                    void act("admin/provider-test", "POST", { id: p.id })
+                      .then(() => l.reload())
+                      .catch(() => {})
+                  }
+                >
+                  Test connection & sync
+                </button>
+                <button
+                  disabled={!p.active}
+                  onClick={() =>
+                    void act("admin/sync", "POST", { id: p.id })
+                      .then(() => l.reload())
+                      .catch(() => {})
                   }
                 >
                   {t("Sinkronkan", "Sync")}
@@ -674,11 +730,46 @@ function AdminProviders({ act }: { act: Act }) {
                 value={edit.kind}
                 onChange={(e) => setEdit({ ...edit, kind: e.target.value })}
               >
-                {["greenhouse", "lever", "remotive"].map((k) => (
-                  <option key={k}>{k}</option>
-                ))}
+                {["greenhouse", "lever", "remotive", "remoteok", "adzuna"].map(
+                  (k) => (
+                    <option key={k}>{k}</option>
+                  ),
+                )}
               </select>
             </Field>
+            {edit.kind === "adzuna" && (
+              <>
+                <Field label="Adzuna app_id (leave both blank to retain)">
+                  <input
+                    autoComplete="off"
+                    onChange={(e) =>
+                      setEdit({
+                        ...edit,
+                        credentials: {
+                          app_key: edit.credentials?.app_key ?? "",
+                          app_id: e.target.value,
+                        },
+                      })
+                    }
+                  />
+                </Field>
+                <Field label="Adzuna app_key">
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    onChange={(e) =>
+                      setEdit({
+                        ...edit,
+                        credentials: {
+                          app_id: edit.credentials?.app_id ?? "",
+                          app_key: e.target.value,
+                        },
+                      })
+                    }
+                  />
+                </Field>
+              </>
+            )}
             <Field label={t("Board slug / sumber", "Board slug / source")}>
               <input
                 required

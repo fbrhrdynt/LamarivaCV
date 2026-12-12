@@ -1,3 +1,4 @@
+import { industryTerms } from "@/lib/job-industries";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
@@ -19,12 +20,19 @@ import {
   generateLetter,
   quality,
   url as urlSchema,
+  statuses,
 } from "@/lib/model";
 import { settings, settingsSchema, audit } from "@/lib/settings";
 import { requestReset, consumeReset } from "@/lib/recovery";
 import { sendMail, smtpReady } from "@/lib/mail";
 import { exportPDF, exportDOCX, RenderConfig } from "@/lib/export";
-import { syncProvider } from "@/providers/jobs";
+import {
+  encryptCredentials,
+  mergeProfile,
+  matchJob,
+  similarPosting,
+} from "@/lib/job-tools";
+import { syncProvider, endpoint } from "@/providers/jobs";
 import { auth } from "@/lib/auth";
 import { aiAvailable, writingProvider } from "@/providers/ai";
 export const runtime = "nodejs";
@@ -121,6 +129,7 @@ async function handle(
       return json({ ok: true });
     }
     if (resource === "jobs" && method === "GET") {
+      limit(`job-search:${ipKey(req)}`, 120);
       if (id) {
         const job = await db.job.findFirst({
           where: {
@@ -130,7 +139,37 @@ async function handle(
           },
         });
         if (!job) throw new HttpError(404, "Lowongan tidak ditemukan.");
-        return json(job);
+        const candidates = await db.job.findMany({
+          where: {
+            id: { not: job.id },
+            OR: [
+              ...(job.canonicalKey ? [{ canonicalKey: job.canonicalKey }] : []),
+              {
+                title: { equals: job.title, mode: "insensitive" },
+                company: { equals: job.company, mode: "insensitive" },
+                location: { equals: job.location, mode: "insensitive" },
+              },
+            ],
+          },
+          take: 30,
+        });
+        return json({
+          ...job,
+          relatedSources: candidates
+            .filter(
+              (c) =>
+                (!!job.canonicalKey && c.canonicalKey === job.canonicalKey) ||
+                similarPosting(job, c),
+            )
+            .map((c) => ({
+              id: c.id,
+              source: c.source,
+              url: c.url,
+              active: c.active,
+            })),
+          deduplication:
+            "Conservative canonical URL or identical title/company/location and 90% description token similarity; original records preserved.",
+        });
       }
       const where: Prisma.JobWhereInput = {
         active: true,
@@ -138,16 +177,19 @@ async function handle(
           { OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
           q
             ? {
-                OR: ["title", "company", "location"].map((k) => ({
-                  [k]: { contains: q, mode: "insensitive" },
-                })),
+                OR: ["title", "company", "location", "description"].map(
+                  (k) => ({
+                    [k]: { contains: q, mode: "insensitive" },
+                  }),
+                ),
               }
             : {},
         ],
       };
       for (const field of [
         "location",
-        "country",
+        "title",
+        "company",
         "arrangement",
         "employmentType",
         "seniority",
@@ -157,13 +199,116 @@ async function handle(
         if (value)
           where[field] = { contains: value.slice(0, 100), mode: "insensitive" };
       }
+      for (const field of ["country", "city"] as const) {
+        const value = u.searchParams.get(field);
+        if (value)
+          (where.AND as Prisma.JobWhereInput[]).push({
+            OR: [
+              {
+                [field]: { contains: value.slice(0, 100), mode: "insensitive" },
+              },
+              {
+                location: {
+                  contains: value.slice(0, 100),
+                  mode: "insensitive",
+                },
+              },
+            ],
+          });
+      }
+      const scope = u.searchParams.get("scope");
+      if (scope === "worldwide") {
+        where.arrangement = "Remote";
+        where.remoteScope = "Worldwide";
+      }
+      if (scope === "indonesia") where.country = "Indonesia";
+      if (scope === "remote-indonesia") {
+        where.arrangement = "Remote";
+        where.remoteScope = { in: ["Worldwide", "Indonesia"] };
+      }
+      if (scope === "asia") {
+        where.arrangement = "Remote";
+        where.remoteScope = { in: ["Worldwide", "Asia"] };
+      }
+      for (const field of ["timezoneRequirements", "currency"] as const) {
+        const value = u.searchParams.get(field);
+        if (value)
+          where[field] = { contains: value.slice(0, 100), mode: "insensitive" };
+      }
+      const industry = u.searchParams.get("category");
+      if (industry)
+        (where.AND as Prisma.JobWhereInput[]).push({
+          OR: (industryTerms[industry] ?? [industry]).flatMap((term) =>
+            ["category", "title", "description"].map((k) => ({
+              [k]: { contains: term.slice(0, 100), mode: "insensitive" },
+            })),
+          ),
+        });
+      const jobFunction = u.searchParams.get("jobFunction");
+      if (jobFunction)
+        (where.AND as Prisma.JobWhereInput[]).push({
+          OR: ["title", "description"].map((k) => ({
+            [k]: { contains: jobFunction.slice(0, 100), mode: "insensitive" },
+          })),
+        });
+      const salary = Number(u.searchParams.get("salaryMin"));
+      if (salary > 0) where.salaryMin = { gte: salary };
+      const sort = u.searchParams.get("sort");
+      const orderBy: Prisma.JobOrderByWithRelationInput[] =
+        sort === "salary"
+          ? [
+              { salaryMin: { sort: "desc", nulls: "last" } },
+              { postedAt: { sort: "desc", nulls: "last" } },
+            ]
+          : [
+              { postedAt: { sort: "desc", nulls: "last" } },
+              { syncedAt: "desc" },
+            ];
+      orderBy.push({ id: "asc" });
+      // Relevance ranks exact title/company matches ahead of description matches.
       const days = Number(u.searchParams.get("days"));
       if (days > 0)
         where.postedAt = {
           gte: new Date(Date.now() - Math.min(days, 365) * 86400000),
         };
+      // Collapse exact canonical URL duplicates in discovery while retaining all original records.
+      const identities = await db.job.findMany({
+        where,
+        orderBy: [...orderBy, { id: "asc" }],
+        select: { id: true, canonicalKey: true },
+      });
+      const seen = new Set<string>();
+      const visibleIds = identities
+        .filter((j) => {
+          const key = j.canonicalKey || j.id;
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        })
+        .map((j) => j.id);
+      where.id = { in: visibleIds };
+      if (sort === "relevance" && q) {
+        const candidates = await db.job.findMany({
+          where,
+          select: { id: true },
+        });
+        const ids = candidates.map((c) => c.id);
+        const ranked = ids.length
+          ? await db.$queryRaw<
+              { id: string }[]
+            >`SELECT id FROM "Job" WHERE id = ANY(${ids}::text[]) ORDER BY ts_rank_cd(setweight(to_tsvector('simple',title),'A') || setweight(to_tsvector('simple',company),'B') || setweight(to_tsvector('simple',description),'C'), plainto_tsquery('simple',${q})) DESC, "postedAt" DESC NULLS LAST, id LIMIT ${take} OFFSET ${skip}`
+          : [];
+        const found = await db.job.findMany({
+          where: { id: { in: ranked.map((r) => r.id) } },
+        });
+        return json({
+          items: ranked.map((r) => found.find((j) => j.id === r.id)),
+          total: ids.length,
+          page,
+        });
+      }
       const [items, total] = await Promise.all([
-        db.job.findMany({ where, orderBy: { syncedAt: "desc" }, take, skip }),
+        db.job.findMany({ where, orderBy, take, skip }),
         db.job.count({ where }),
       ]);
       return json({ items, total, page });
@@ -173,6 +318,182 @@ async function handle(
     const site = await settings();
     if (site.maintenance && user.role !== "SUPER_ADMIN")
       throw new HttpError(503, site.maintenanceMessage);
+    if (resource === "job-preferences") {
+      if (method === "GET")
+        return json(
+          (await db.jobPreference.findUnique({
+            where: { userId: user.id },
+          })) ?? {
+            defaultCvId: null,
+            defaultLetterId: null,
+            categories: [],
+            location: "",
+            arrangement: "",
+            alertFrequency: "off",
+            searches: [],
+          },
+        );
+      if (method === "PUT") {
+        const data = z
+          .object({
+            defaultCvId: z.string().nullable(),
+            defaultLetterId: z.string().nullable(),
+            categories: z.array(z.string().max(100)).max(20),
+            location: z.string().max(200),
+            arrangement: z.string().max(40),
+            alertFrequency: z.enum(["off", "daily", "weekly"]),
+            searches: z
+              .array(
+                z.object({
+                  q: z.string().max(160),
+                  location: z.string().max(160),
+                  scope: z.enum([
+                    "",
+                    "worldwide",
+                    "indonesia",
+                    "remote-indonesia",
+                    "asia",
+                  ]),
+                }),
+              )
+              .max(20),
+          })
+          .parse(await body());
+        for (const [ref, kind] of [
+          [data.defaultCvId, "CV"],
+          [data.defaultLetterId, "LETTER"],
+        ])
+          if (
+            ref &&
+            !(await db.document.findFirst({
+              where: { id: ref, userId: user.id, kind: kind! },
+            }))
+          )
+            throw new HttpError(400, "Invalid document ownership");
+        return json(
+          await db.jobPreference.upsert({
+            where: { userId: user.id },
+            create: { ...data, userId: user.id },
+            update: data,
+          }),
+        );
+      }
+    }
+    if (resource === "job-alerts") {
+      if (method === "GET")
+        return json(
+          await db.jobAlert.findMany({
+            where: { userId: user.id },
+            orderBy: { createdAt: "desc" },
+            take: 100,
+          }),
+        );
+      if (method === "PATCH") {
+        await db.jobAlert.updateMany({
+          where: { userId: user.id, ...(id ? { id } : {}) },
+          data: { read: true },
+        });
+        return json({ ok: true });
+      }
+    }
+    if (resource === "recommendations" && method === "GET") {
+      const profile = await db.profile.findUnique({
+        where: { userId: user.id },
+      });
+      const preferences = await db.jobPreference.findUnique({
+        where: { userId: user.id },
+      });
+      const selectedCv = preferences?.defaultCvId
+        ? await db.document.findFirst({
+            where: { id: preferences.defaultCvId, userId: user.id, kind: "CV" },
+          })
+        : null;
+      const evidenceProfile = selectedCv
+        ? documentSchema.parse(selectedCv.data).profile
+        : profileSchema.parse(profile?.data ?? {});
+      const jobs = await db.job.findMany({
+        where: {
+          active: true,
+          OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+        },
+        orderBy: { postedAt: { sort: "desc", nulls: "last" } },
+        take: 500,
+      });
+      const items = jobs
+        .map((job) => ({
+          ...job,
+          match: matchJob(evidenceProfile, job, preferences),
+        }))
+        .filter((j) => j.match.matchingSkills.length > 0)
+        .sort((a, b) => b.match.score - a.match.score);
+      return json({
+        items: items.slice(skip, skip + take),
+        total: items.length,
+        page,
+        candidateLimit: 500,
+      });
+    }
+    if (resource === "profile-sync" && method === "POST") {
+      const input = z
+        .object({
+          documentId: z.string(),
+          apply: z.boolean().default(false),
+          expectedUpdatedAt: z.string().nullable().default(null),
+          expectedSourceRevision: z.number().int().optional(),
+        })
+        .parse(await body());
+      const result = await db.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${user.id}))::text`;
+        const doc = await tx.document.findFirst({
+          where: { id: input.documentId, userId: user.id, kind: "CV" },
+        });
+        if (!doc) throw new HttpError(404, "CV not found");
+        await tx.$queryRaw`SELECT id FROM "Profile" WHERE "userId"=${user.id} FOR UPDATE`;
+        if (input.apply && input.expectedSourceRevision !== doc.revision)
+          throw new HttpError(409, "CV changed; review synchronization again");
+        const current = await tx.profile.findUnique({
+          where: { userId: user.id },
+        });
+        if (
+          input.apply &&
+          (current?.updatedAt.toISOString() ?? null) !== input.expectedUpdatedAt
+        )
+          throw new HttpError(
+            409,
+            "Profile changed; review synchronization again",
+          );
+        const merged = mergeProfile(
+          current?.data,
+          documentSchema.parse(doc.data).profile,
+        );
+        if (input.apply) {
+          await tx.profile.upsert({
+            where: { userId: user.id },
+            create: { userId: user.id, data: obj(merged.profile) },
+            update: { data: obj(merged.profile) },
+          });
+          await tx.auditLog.create({
+            data: {
+              actorId: user.id,
+              action: "PROFILE_SYNC",
+              target: doc.id,
+              reason: JSON.stringify({
+                filled: merged.filled,
+                preserved: merged.preserved,
+              }),
+            },
+          });
+        }
+        return {
+          ...merged,
+          expectedUpdatedAt: current?.updatedAt.toISOString() ?? null,
+          sourceDocument: doc.id,
+          sourceRevision: doc.revision,
+          applied: input.apply,
+        };
+      });
+      return json(result);
+    }
     if (resource === "me") {
       if (method === "GET")
         return json({
@@ -608,6 +929,21 @@ async function handle(
           }),
         );
       }
+      if (method === "PATCH") {
+        const data = z
+          .object({
+            notes: z.string().max(12000),
+            tags: z.array(z.string().max(50)).max(20),
+            status: z.enum(statuses),
+          })
+          .parse(await body());
+        const result = await db.savedJob.updateMany({
+          where: { userId: user.id, jobId: id },
+          data,
+        });
+        if (!result.count) throw new HttpError(404, "Saved job not found");
+        return json({ ok: true });
+      }
       if (method === "DELETE") {
         await db.savedJob.deleteMany({ where: { userId: user.id, jobId: id } });
         return json({ ok: true });
@@ -639,6 +975,13 @@ async function handle(
       }
       if (method === "POST" || method === "PUT") {
         const data = applicationSchema.parse(await body());
+        if (method === "POST") {
+          const defaults = await db.jobPreference.findUnique({
+            where: { userId: user.id },
+          });
+          data.cvId ||= defaults?.defaultCvId ?? null;
+          data.letterId ||= defaults?.defaultLetterId ?? null;
+        }
         for (const [ref, kind] of [
           [data.cvId, "CV"],
           [data.letterId, "LETTER"],
@@ -652,14 +995,43 @@ async function handle(
             throw new HttpError(400, "Dokumen terkait tidak valid.");
         if (method === "POST")
           return json(
-            await db.application.create({ data: { ...data, userId: user.id } }),
+            await db.application.create({
+              data: {
+                ...data,
+                userId: user.id,
+                history: [
+                  {
+                    status: data.status,
+                    at: new Date().toISOString(),
+                    notes: data.notes,
+                  },
+                ],
+              },
+            }),
             201,
           );
-        const result = await db.application.updateMany({
-          where: { id, userId: user.id },
-          data,
+        await db.$transaction(async (tx) => {
+          await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${id ?? ""}))::text`;
+          const old = await tx.application.findFirst({
+            where: { id, userId: user.id },
+          });
+          if (!old) throw new HttpError(404, "Lamaran tidak ditemukan.");
+          const history = Array.isArray(old.history) ? old.history : [];
+          await tx.application.update({
+            where: { id: old.id },
+            data: {
+              ...data,
+              history: obj([
+                ...history,
+                {
+                  status: data.status,
+                  at: new Date().toISOString(),
+                  notes: data.notes,
+                },
+              ]),
+            },
+          });
         });
-        if (!result.count) throw new HttpError(404, "Lamaran tidak ditemukan.");
         return json({ ok: true });
       }
       if (method === "DELETE") {
@@ -693,7 +1065,9 @@ async function handle(
     if (resource === "admin") {
       const admin = await adminUser(
         req,
-        id === "sync" ? "providers" : (id ?? "overview"),
+        ["sync", "provider-test"].includes(id ?? "")
+          ? "providers"
+          : (id ?? "overview"),
         method !== "GET",
       );
       if (id === "overview" && method === "GET") {
@@ -727,7 +1101,7 @@ async function handle(
           jobs,
           sessions,
           events,
-          providers,
+          providers: providers.map(({ credentials, ...p }) => p),
           smtp: smtpReady(),
           version: "1.0.0",
           uptime: Math.round(process.uptime()),
@@ -958,19 +1332,48 @@ async function handle(
       if (id === "providers") {
         if (method === "GET")
           return json(
-            await db.jobProvider.findMany({ orderBy: { createdAt: "desc" } }),
+            (
+              await db.jobProvider.findMany({
+                orderBy: { createdAt: "desc" },
+                include: { runs: { orderBy: { startedAt: "desc" }, take: 5 } },
+              })
+            ).map(({ credentials, ...p }) => ({
+              ...p,
+              credentialConfigured: !!credentials,
+              endpoint: endpoint(p.kind, p.source),
+              authentication: p.kind === "adzuna" ? "API key" : "None",
+            })),
           );
         if (method === "POST" || method === "PUT") {
           const b = z
             .object({
               id: z.string().optional(),
-              kind: z.enum(["greenhouse", "lever", "remotive"]),
+              kind: z.enum([
+                "greenhouse",
+                "lever",
+                "remotive",
+                "remoteok",
+                "adzuna",
+              ]),
               source: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
               active: z.boolean(),
               intervalHours: z.number().int().min(6).max(168),
+              credentials: z
+                .object({
+                  app_id: z.string().min(1).max(300),
+                  app_key: z.string().min(1).max(300),
+                })
+                .optional(),
             })
             .parse(await body());
-          const { id: providerId, ...data } = b;
+          const { id: providerId, credentials, ...base } = b;
+          endpoint(base.kind, base.source);
+          const data = {
+            ...base,
+            ...(credentials
+              ? { credentials: encryptCredentials(credentials) }
+              : {}),
+          };
           const result = providerId
             ? await db.jobProvider.update({ where: { id: providerId }, data })
             : await db.jobProvider.create({ data });
@@ -980,8 +1383,16 @@ async function handle(
               data: { active: false },
             });
           await audit(admin.id, "PROVIDER_UPDATE", result.id);
-          return json(result);
+          const { credentials: _secret, ...safe } = result;
+          return json(safe);
         }
+      }
+      if (id === "provider-test" && method === "POST") {
+        const b = z.object({ id: z.string() }).parse(await body());
+        await audit(admin.id, "PROVIDER_TEST", b.id);
+        // A test uses the sync path to share locks, request budgets and backoff.
+        const count = await syncProvider(b.id);
+        return json({ ok: true, count });
       }
       if (id === "sync" && method === "POST") {
         const b = z.object({ id: z.string() }).parse(await body());

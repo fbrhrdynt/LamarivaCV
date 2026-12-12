@@ -4,7 +4,7 @@ import {createClient} from './adapters/client.mjs';
 import {digest} from './repository.mjs';
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const cookies=req=>Object.fromEntries((req.headers.get('cookie')||'').split(';').map(x=>x.trim().split(/=(.*)/s).slice(0,2)));
-export function createSSO({app,origin,issuer,clientId,clientSecret,callbackPath,basePath='/auth/febro',repo,currentLocal,reauthenticate,issueSession,audit=()=>{},testOnly=false,clientFactory=createClient,allowGuestLogin=false,localLogout=async()=>{}}){
+export function createSSO({app,origin,issuer,clientId,clientSecret,callbackPath,basePath='/auth/febro',repo,currentLocal,reauthenticate,issueSession,audit=()=>{},testOnly=false,clientFactory=createClient,allowGuestLogin=false,provisionUser=null,localLogout=async()=>{}}){
  if(testOnly&&process.env.NODE_ENV==='production')throw Error('Test mode is forbidden in production');
  if(!testOnly&&(!origin.startsWith('https://')||!issuer.startsWith('https://')))throw Error('HTTPS required');
  const emit=async e=>{await repo.audit?.(e);audit(e);};
@@ -52,7 +52,17 @@ export function createSSO({app,origin,issuer,clientId,clientSecret,callbackPath,
     return page(`<h2>Konfirmasi pengaitan</h2><p>${escape(local.name||local.nickname||local.email)} ↔ ${escape(result.identity.email)}</p><p>Data, skor, dan izin akun lokal tetap dipertahankan.</p><form method="post" action="${basePath}/confirm"><input type="hidden" name="csrf" value="${csrf}"><button>Konfirmasi pengaitan</button></form><a href="/">Batal</a>`);
    }
    if(local&&(!allowGuestLogin||local.authenticated))throw Error('Existing account');const user=await repo.resolve(result.identity.issuer,result.identity.subject);
-   if(!user)return page('<h2>Akun belum dihubungkan</h2><p>Masuk menggunakan metode lama, lalu buka halaman ini untuk menghubungkan akun Anda. Tidak ada akun baru yang dibuat.</p>',409);
+   if(!user){
+    if(!allowGuestLogin||!provisionUser)return page('<h2>Akun belum dihubungkan</h2><p>Masuk menggunakan metode lama, lalu hubungkan Febro Space.</p>',409);
+    const created=await provisionUser(result.identity);
+    if(!created)return page('<h2>Akun sudah terdaftar</h2><p>Login menggunakan metode lama, lalu hubungkan Febro Space.</p>',409);
+    const linked=await repo.link({issuer:result.identity.issuer,subject:result.identity.subject,localId:id(created)});
+    const response=redirect(safeDestination(result.destination));
+    await issueSession(linked,response,req);
+    response.headers.append('Set-Cookie',cookie('',0));
+    await emit({event:'sso.login'});
+    return response;
+   }
    const response=redirect(safeDestination(result.destination));await issueSession(user,response,req);response.headers.append('Set-Cookie',cookie('',0));await emit({event:'sso.login'});return response;
   }
   if(req.method==='POST'&&url.pathname===basePath+'/confirm'){
@@ -61,7 +71,7 @@ export function createSSO({app,origin,issuer,clientId,clientSecret,callbackPath,
    const user=await repo.link({issuer:pending.identity.issuer,subject:pending.identity.subject,localId:id(local)});const response=redirect('/');await issueSession(user,response,req);response.headers.append('Set-Cookie',cookie('',0));audit({event:'sso.linked'});return response;
   }
   return page('<p>Halaman tidak ditemukan.</p>',404);
- }catch{await emit({event:'sso.rejected'}).catch(()=>{});return page(`<h2>Login tidak berhasil</h2><p role="alert">Sesi kedaluwarsa, bukti kepemilikan belum lengkap, atau akun sudah dihubungkan. Akun Anda tidak diganti otomatis. Gunakan login lama atau periksa status pengaitan.</p><a href="${basePath}">Coba lagi</a>`,400);}
+ }catch(error){console.error('[FEBRO_SSO_ERROR]',error);await emit({event:'sso.rejected'}).catch(()=>{});return page(`<h2>Login tidak berhasil</h2><p role="alert">Sesi kedaluwarsa, bukti kepemilikan belum lengkap, atau akun sudah dihubungkan. Akun Anda tidak diganti otomatis. Gunakan login lama atau periksa status pengaitan.</p><a href="${basePath}">Coba lagi</a>`,400);}
  };
 }
 // Native Node bridge. Called before request body parsers; errors never expose tokens.

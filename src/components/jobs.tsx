@@ -1,9 +1,11 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useApp, api, useLoad, State, Empty, Field, Notice } from "./context";
 import { createDocument } from "./documents";
+import { JobPreferences } from "./job-preferences";
+import { careerLinks, industryTerms } from "@/lib/job-industries";
 import { statuses } from "@/lib/model";
 export type Job = {
   id: string;
@@ -22,24 +24,175 @@ export type Job = {
   syncedAt: string;
   active: boolean;
   expiresAt: string | null;
+  relatedSources?: {
+    id: string;
+    source: string;
+    url: string;
+    active: boolean;
+  }[];
+  category: string;
+  requirements: string;
+  remoteScope: string;
+  timezoneRequirements: string;
+  match?: {
+    score: number;
+    matchingSkills: string[];
+    missingSkills: string[];
+    relevantExperience: string[];
+    locationCompatibility: string;
+    explanation: string;
+  };
 };
 export function Jobs({ id, saved = false }: { id?: string; saved?: boolean }) {
   const { t, user, lang } = useApp();
   const router = useRouter();
-  const [query, setQuery] = useState(""),
-    [location, setLocation] = useState(""),
-    [arrangement, setArrangement] = useState(""),
-    [source, setSource] = useState(""),
-    [days, setDays] = useState(""),
-    [page, setPage] = useState(1),
+  const [returnUrl, setReturnUrl] = useState("/jobs");
+  useEffect(() => {
+    if (!id) return;
+    try {
+      const previous = JSON.parse(
+        sessionStorage.getItem("jobs-scroll") || "null",
+      );
+      const url = new URL(previous?.url || "/jobs", window.location.origin);
+      if (url.origin === window.location.origin && url.pathname === "/jobs")
+        setReturnUrl(url.pathname + url.search);
+    } catch {}
+  }, [id]);
+  const initial = (_key: string, fallback = "") => fallback;
+  const [urlReady, setUrlReady] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [extra, setExtra] = useState({
+    country: initial("country"),
+    city: initial("city"),
+    company: initial("company"),
+    title: initial("title"),
+    jobFunction: initial("jobFunction"),
+  });
+  const [query, setQuery] = useState(initial("q")),
+    [location, setLocation] = useState(initial("location")),
+    [arrangement, setArrangement] = useState(initial("arrangement")),
+    [source, setSource] = useState(initial("source")),
+    [scope, setScope] = useState(initial("scope")),
+    [category, setCategory] = useState(initial("category")),
+    [employmentType, setEmploymentType] = useState(initial("employmentType")),
+    [seniority, setSeniority] = useState(initial("seniority")),
+    [salaryMin, setSalaryMin] = useState(initial("salaryMin")),
+    [currency, setCurrency] = useState(initial("currency")),
+    [sort, setSort] = useState("newest"),
+    [recommended, setRecommended] = useState(false),
+    [days, setDays] = useState(initial("days")),
+    [page, setPage] = useState(Math.max(1, Number(initial("page", "1")) || 1)),
     [message, setMessage] = useState(""),
     [error, setError] = useState("");
+  useEffect(() => {
+    if (id || saved) return;
+    const params = new URLSearchParams(window.location.search);
+    setQuery(params.get("q") || "");
+    setLocation(params.get("location") || "");
+    setArrangement(params.get("arrangement") || "");
+    setSource(params.get("source") || "");
+    setScope(params.get("scope") || "");
+    setCategory(params.get("category") || "");
+    setEmploymentType(params.get("employmentType") || "");
+    setSeniority(params.get("seniority") || "");
+    setSalaryMin(params.get("salaryMin") || "");
+    setCurrency(params.get("currency") || "");
+    setDays(params.get("days") || "");
+    setSort(params.get("sort") || "newest");
+    setPage(Math.max(1, Math.floor(Number(params.get("page")) || 1)));
+    setExtra({
+      country: params.get("country") || "",
+      city: params.get("city") || "",
+      company: params.get("company") || "",
+      title: params.get("title") || "",
+      jobFunction: params.get("jobFunction") || "",
+    });
+    setUrlReady(true);
+  }, [id, saved]);
+  useEffect(() => {
+    if (!filtersOpen) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previous;
+      document
+        .querySelector<HTMLButtonElement>(".job-search button[aria-expanded]")
+        ?.focus();
+    };
+  }, [filtersOpen]);
+  const filterParams = new URLSearchParams({
+    q: query,
+    location,
+    arrangement,
+    source,
+    scope,
+    category,
+    employmentType,
+    seniority,
+    salaryMin,
+    currency,
+    sort,
+    days,
+    page: String(page),
+    ...extra,
+  });
+  const filterKey = filterParams.toString();
+  const [earlierJobs, setEarlierJobs] = useState<Job[]>([]);
+  const criteria = new URLSearchParams(filterParams);
+  criteria.delete("page");
+  const criteriaKey = criteria.toString();
+  useEffect(() => {
+    setEarlierJobs([]);
+  }, [criteriaKey, recommended]);
+  useEffect(() => {
+    if (id || saved || !urlReady) return;
+    window.history.replaceState(null, "", `/jobs?${filterKey}`);
+  }, [filterKey, id, saved, urlReady]);
+  const reset = () => {
+    setQuery("");
+    setLocation("");
+    setArrangement("");
+    setSource("");
+    setScope("");
+    setCategory("");
+    setEmploymentType("");
+    setSeniority("");
+    setSalaryMin("");
+    setCurrency("");
+    setDays("");
+    setPage(1);
+    setExtra({
+      country: "",
+      city: "",
+      company: "",
+      title: "",
+      jobFunction: "",
+    });
+  };
+  const activeCount = [...filterParams].filter(
+    ([k, v]) => !["q", "page", "sort"].includes(k) && v,
+  ).length;
   const list = useLoad<{ items: Job[]; total: number }>(
-    `jobs?q=${encodeURIComponent(query)}&location=${encodeURIComponent(location)}&arrangement=${arrangement}&source=${source}&days=${days}&page=${page}`,
+    `${recommended ? "recommendations" : "jobs"}?${filterKey}`,
   );
-  const savedList = useLoad<{ id: string; job: Job }[]>(
-    saved ? "saved-jobs" : "jobs?__unused=1",
-  );
+  useEffect(() => {
+    if (id || saved || list.loading) return;
+    try {
+      const previous = JSON.parse(
+        sessionStorage.getItem("jobs-scroll") || "null",
+      );
+      if (previous?.url === window.location.href) {
+        if (Array.isArray(previous.jobs)) setEarlierJobs(previous.jobs);
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => window.scrollTo(0, previous.y)),
+        );
+        sessionStorage.removeItem("jobs-scroll");
+      }
+    } catch {}
+  }, [id, saved, list.loading]);
+  const savedList = useLoad<
+    { id: string; notes: string; tags: string[]; status: string; job: Job }[]
+  >(saved ? "saved-jobs" : "jobs?__unused=1");
   const detail = useLoad<Job>(id ? `jobs/${id}` : "jobs?__unused=1");
   const save = async (job: Job) => {
     if (!user) {
@@ -56,7 +209,7 @@ export function Jobs({ id, saved = false }: { id?: string; saved?: boolean }) {
   if (id)
     return (
       <>
-        <Link href="/jobs">{t("Kembali ke lowongan", "Back to jobs")}</Link>
+        <Link href={returnUrl}>{t("Kembali ke lowongan", "Back to jobs")}</Link>
         <State loading={detail.loading} error={detail.error}>
           {detail.data && (
             <>
@@ -72,6 +225,14 @@ export function Jobs({ id, saved = false }: { id?: string; saved?: boolean }) {
                     .filter(Boolean)
                     .join(" · ")}
                 </p>
+                <p>
+                  Remote eligibility: {detail.data.remoteScope} ·{" "}
+                  {detail.data.location ||
+                    "Location not supplied; confirm with source"}
+                </p>
+                {detail.data.timezoneRequirements && (
+                  <p>{detail.data.timezoneRequirements}</p>
+                )}
                 {detail.data.salary && <p>{detail.data.salary}</p>}
                 <small>
                   {t("Sumber", "Source")}: {detail.data.source} ·{" "}
@@ -155,6 +316,26 @@ export function Jobs({ id, saved = false }: { id?: string; saved?: boolean }) {
               </p>
               <Notice text={message} />
               <Notice text={error} error />
+              {!!detail.data.relatedSources?.length && (
+                <aside>
+                  <h2>Other source references</h2>
+                  {detail.data.relatedSources.map((s) => (
+                    <p key={s.id}>
+                      <a href={s.url} target="_blank" rel="noopener noreferrer">
+                        {s.source}
+                      </a>{" "}
+                      · {s.active ? "Active" : "Inactive"}
+                    </p>
+                  ))}
+                </aside>
+              )}
+              {detail.data.category && <p>Industry: {detail.data.category}</p>}
+              {detail.data.requirements && (
+                <section>
+                  <h2>Requirements</h2>
+                  <p>{detail.data.requirements}</p>
+                </section>
+              )}
               <article className="job-description">
                 {detail.data.description}
               </article>
@@ -163,9 +344,27 @@ export function Jobs({ id, saved = false }: { id?: string; saved?: boolean }) {
         </State>
       </>
     );
-  const items = saved ? savedList.data?.map((s) => s.job) : list.data?.items;
+  const items = saved
+    ? savedList.data?.map((s) => s.job)
+    : [...earlierJobs, ...(list.data?.items ?? [])].filter(
+        (j, i, all) => all.findIndex((x) => x.id === j.id) === i,
+      );
+  const rememberList = () => {
+    try {
+      sessionStorage.setItem(
+        "jobs-scroll",
+        JSON.stringify({
+          url: window.location.href,
+          y: window.scrollY,
+          jobs: recommended
+            ? undefined
+            : items?.map((j) => ({ ...j, description: "", requirements: "" })),
+        }),
+      );
+    } catch {}
+  };
   return (
-    <>
+    <div className="jobs-discovery">
       <div className="page-heading">
         <div>
           <h1>
@@ -181,56 +380,376 @@ export function Jobs({ id, saved = false }: { id?: string; saved?: boolean }) {
           </p>
         </div>
       </div>
-      {!saved && (
-        <div className="job-filters">
-          <Field label={t("Posisi atau perusahaan", "Role or company")}>
+      {user && (
+        <details className="job-preferences">
+          <summary>CV, cover letter & job preferences</summary>
+          <JobPreferences />
+        </details>
+      )}
+      {!saved && user && (
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={recommended}
+            onChange={(e) => {
+              setRecommended(e.target.checked);
+              setPage(1);
+            }}
+          />
+          Recommended for your saved profile
+        </label>
+      )}
+      {!saved && !recommended && (
+        <>
+          <form
+            className="job-search"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setPage(1);
+              list.reload();
+            }}
+          >
             <input
+              aria-label="Search jobs"
               type="search"
+              placeholder="Title, company or keyword"
               value={query}
               onChange={(e) => {
                 setQuery(e.target.value);
                 setPage(1);
               }}
             />
-          </Field>
-          <Field label={t("Lokasi", "Location")}>
-            <input
-              value={location}
-              onChange={(e) => setLocation(e.target.value)}
-            />
-          </Field>
-          <Field label={t("Pola kerja", "Work arrangement")}>
-            <select
-              value={arrangement}
-              onChange={(e) => setArrangement(e.target.value)}
+            <button className="primary">Search</button>
+            <button
+              type="button"
+              aria-expanded={filtersOpen}
+              onClick={() => setFiltersOpen(true)}
             >
-              <option value="">{t("Semua", "All")}</option>
-              <option>Remote</option>
-              <option>Hybrid</option>
-              <option>On-site</option>
-            </select>
-          </Field>
-          <Field label={t("Sumber", "Source")}>
-            <select value={source} onChange={(e) => setSource(e.target.value)}>
-              <option value="">{t("Semua", "All")}</option>
-              {["greenhouse", "lever", "Remotive", "Manual"].map((x) => (
-                <option key={x}>{x}</option>
+              Filters{activeCount ? ` (${activeCount})` : ""}
+            </button>
+          </form>
+          <nav className="industry-chips" aria-label="Quick industry filters">
+            {[
+              "All Jobs",
+              "Oil & Gas",
+              "Oilfield Services",
+              "Mining",
+              "Production",
+              "Engineering",
+              "Maintenance",
+              "Remote Jobs",
+            ].map((x) => (
+              <button
+                key={x}
+                aria-pressed={
+                  x === "Remote Jobs"
+                    ? arrangement === "Remote"
+                    : (category || "All Jobs") === x
+                }
+                onClick={() => {
+                  setCategory(x === "All Jobs" || x === "Remote Jobs" ? "" : x);
+                  setArrangement(x === "Remote Jobs" ? "Remote" : "");
+                  setPage(1);
+                }}
+              >
+                {x}
+              </button>
+            ))}
+          </nav>
+        </>
+      )}
+      {!saved && !recommended && filtersOpen && (
+        <div
+          className="job-filter-overlay"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              setFiltersOpen(false);
+              document
+                .querySelector<HTMLButtonElement>(
+                  ".job-search button[aria-expanded]",
+                )
+                ?.focus();
+            }
+            if (e.key === "Tab") {
+              const controls = e.currentTarget.querySelectorAll<HTMLElement>(
+                "button,input,select,textarea,a[href]",
+              );
+              const first = controls[0],
+                last = controls[controls.length - 1];
+              if (e.shiftKey && document.activeElement === first) {
+                e.preventDefault();
+                last?.focus();
+              } else if (!e.shiftKey && document.activeElement === last) {
+                e.preventDefault();
+                first?.focus();
+              }
+            }
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-label="Advanced job filters"
+            className="job-filter-dialog"
+          >
+            <div className="row">
+              <h2>Advanced filters</h2>
+              <button
+                autoFocus
+                onClick={() => setFiltersOpen(false)}
+                aria-label="Close filters"
+              >
+                Close
+              </button>
+            </div>
+            <div className="job-filters">
+              {Object.entries(extra).map(([key, value]) => (
+                <Field
+                  key={key}
+                  label={
+                    key === "jobFunction"
+                      ? "Job function"
+                      : key[0].toUpperCase() + key.slice(1)
+                  }
+                >
+                  <input
+                    value={value}
+                    onChange={(e) => {
+                      setExtra({ ...extra, [key]: e.target.value });
+                      setPage(1);
+                    }}
+                  />
+                </Field>
               ))}
-            </select>
-          </Field>
-          <Field label={t("Tanggal publikasi", "Published")}>
-            <select value={days} onChange={(e) => setDays(e.target.value)}>
-              <option value="">{t("Semua tanggal", "Any time")}</option>
-              <option value="7">7 {t("hari", "days")}</option>
-              <option value="30">30 {t("hari", "days")}</option>
-            </select>
-          </Field>
+              <Field label="Discovery region">
+                <select
+                  value={scope}
+                  onChange={(e) => {
+                    setScope(e.target.value);
+                    setPage(1);
+                  }}
+                >
+                  <option value="">All locations</option>
+                  <option value="worldwide">Worldwide remote</option>
+                  <option value="remote-indonesia">
+                    Remote from Indonesia
+                  </option>
+                  <option value="asia">
+                    Asia remote (verify country eligibility)
+                  </option>
+                  <option value="indonesia">Indonesia</option>
+                </select>
+              </Field>
+              <Field label="Category">
+                <select
+                  value={category}
+                  onChange={(e) => {
+                    setCategory(e.target.value);
+                    setPage(1);
+                  }}
+                >
+                  <option value="">All industries</option>
+                  {Object.keys(industryTerms).map((x) => (
+                    <option key={x}>{x}</option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Employment type">
+                <input
+                  value={employmentType}
+                  placeholder="Full-time, contract…"
+                  onChange={(e) => {
+                    setEmploymentType(e.target.value);
+                    setPage(1);
+                  }}
+                />
+              </Field>
+              <Field label="Experience (source supplied)">
+                <input
+                  value={seniority}
+                  onChange={(e) => {
+                    setSeniority(e.target.value);
+                    setPage(1);
+                  }}
+                />
+              </Field>
+              <Field label="Minimum salary (source period)">
+                <input
+                  type="number"
+                  min="0"
+                  value={salaryMin}
+                  onChange={(e) => {
+                    setSalaryMin(e.target.value);
+                    setPage(1);
+                  }}
+                />
+              </Field>
+              <Field label="Currency">
+                <input
+                  value={currency}
+                  placeholder="USD / IDR"
+                  onChange={(e) => {
+                    setCurrency(e.target.value);
+                    setPage(1);
+                  }}
+                />
+              </Field>
+              <Field label="Sort">
+                <select
+                  value={sort}
+                  onChange={(e) => {
+                    setSort(e.target.value);
+                    setPage(1);
+                  }}
+                >
+                  <option value="newest">Newest</option>
+                  <option value="relevance">Relevance</option>
+                  <option value="salary">Salary (known values first)</option>
+                </select>
+              </Field>
+              <Field label={t("Posisi atau perusahaan", "Role or company")}>
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(e) => {
+                    setQuery(e.target.value);
+                    setPage(1);
+                  }}
+                />
+              </Field>
+              <Field label={t("Lokasi", "Location")}>
+                <input
+                  value={location}
+                  onChange={(e) => setLocation(e.target.value)}
+                />
+              </Field>
+              <Field label={t("Pola kerja", "Work arrangement")}>
+                <select
+                  value={arrangement}
+                  onChange={(e) => setArrangement(e.target.value)}
+                >
+                  <option value="">{t("Semua", "All")}</option>
+                  <option>Remote</option>
+                  <option>Hybrid</option>
+                  <option>On-site</option>
+                </select>
+              </Field>
+              <Field label={t("Sumber", "Source")}>
+                <select
+                  value={source}
+                  onChange={(e) => setSource(e.target.value)}
+                >
+                  <option value="">{t("Semua", "All")}</option>
+                  {[
+                    "greenhouse",
+                    "lever",
+                    "Remotive",
+                    "Remote OK",
+                    "adzuna",
+                    "Manual",
+                  ].map((x) => (
+                    <option key={x}>{x}</option>
+                  ))}
+                </select>
+              </Field>
+              <Field label={t("Tanggal publikasi", "Published")}>
+                <select value={days} onChange={(e) => setDays(e.target.value)}>
+                  <option value="">{t("Semua tanggal", "Any time")}</option>
+                  <option value="7">7 {t("hari", "days")}</option>
+                  <option value="30">30 {t("hari", "days")}</option>
+                </select>
+              </Field>
+            </div>
+            <div className="row">
+              <button className="primary" onClick={() => setFiltersOpen(false)}>
+                Apply filters
+              </button>
+              <button onClick={reset}>Reset</button>
+            </div>
+          </section>
         </div>
+      )}
+      {!saved && (
+        <details className="panel">
+          <summary>
+            External Indonesia searches (not imported vacancies)
+          </summary>
+          <p>
+            {[
+              "Jakarta",
+              "Bekasi",
+              "Cikarang",
+              "Tangerang",
+              "Bandung",
+              "Surabaya",
+              "Indonesia",
+            ].map((city) => (
+              <a
+                key={city}
+                style={{ marginRight: 16 }}
+                target="_blank"
+                rel="noopener noreferrer"
+                href={`https://id.jobstreet.com/${encodeURIComponent(query || "maintenance")}-jobs/in-${encodeURIComponent(city)}`}
+              >
+                {city}
+              </a>
+            ))}
+          </p>
+          <p>
+            <a
+              href="https://glints.com/id/opportunities/jobs/explore"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Glints
+            </a>{" "}
+            ·{" "}
+            <a
+              href="https://www.kalibrr.com/home"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Kalibrr
+            </a>{" "}
+            — search on provider sites; no synchronization is claimed.
+          </p>
+        </details>
+      )}
+      {!saved && (
+        <details className="panel employer-careers">
+          <summary>
+            Official energy & mining careers · external searches
+          </summary>
+          <p>
+            Search directly with the employer. These links are not imported
+            vacancies; availability and country eligibility are set by each
+            employer.
+          </p>
+          <div className="career-links">
+            {careerLinks.map(([name, url]) => (
+              <a
+                key={name}
+                href={url}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {name}
+              </a>
+            ))}
+          </div>
+        </details>
       )}
       <Notice text={message} />
       <Notice text={error} error />
+      {!saved && list.loading && (
+        <div className="job-skeleton" role="status">
+          Loading jobs…
+        </div>
+      )}
       <State
-        loading={saved ? savedList.loading : list.loading}
+        loading={
+          saved ? savedList.loading : list.loading && !earlierJobs.length
+        }
         error={saved ? savedList.error : list.error}
       >
         {items?.length ? (
@@ -240,15 +759,52 @@ export function Jobs({ id, saved = false }: { id?: string; saved?: boolean }) {
                 <div>
                   <small>{job.company}</small>
                   <h2>
-                    <Link href={`/jobs/${job.id}`}>{job.title}</Link>
+                    <Link onClick={rememberList} href={`/jobs/${job.id}`}>
+                      {job.title}
+                    </Link>
                   </h2>
                   <p>
-                    {[job.location, job.arrangement, job.employmentType]
+                    {[
+                      job.location,
+                      job.country,
+                      job.arrangement,
+                      job.employmentType,
+                      job.category || "Industry not supplied",
+                    ]
                       .filter(Boolean)
                       .join(" · ")}
                   </p>
+                  {job.match && (
+                    <details>
+                      <summary>
+                        {job.match.score >= 70
+                          ? "Strong match"
+                          : job.match.score >= 35
+                            ? "Potential match"
+                            : "Low match"}{" "}
+                        · {job.match.score}%
+                      </summary>
+                      <p>
+                        Matching:{" "}
+                        {job.match.matchingSkills.join(", ") ||
+                          "No identified skills"}
+                      </p>
+                      <p>
+                        Missing evidence:{" "}
+                        {job.match.missingSkills.join(", ") ||
+                          "Review full requirements"}
+                      </p>
+                      <p>{job.match.relevantExperience.join("; ")}</p>
+                      <p>{job.match.locationCompatibility}</p>
+                      <p>{job.match.explanation}</p>
+                    </details>
+                  )}
+                  {job.salary && <p>{job.salary}</p>}
+                  <Link onClick={rememberList} href={`/jobs/${job.id}`}>
+                    View details
+                  </Link>
                   <small>
-                    {job.source}
+                    Imported · {job.source}
                     {job.postedAt
                       ? ` · ${new Date(job.postedAt).toLocaleDateString()}`
                       : ""}
@@ -256,18 +812,77 @@ export function Jobs({ id, saved = false }: { id?: string; saved?: boolean }) {
                   </small>
                 </div>
                 {saved ? (
-                  <button
-                    onClick={async () => {
-                      try {
-                        await api(`saved-jobs/${job.id}`, "DELETE");
-                        savedList.reload();
-                      } catch (e) {
-                        setError((e as Error).message);
-                      }
-                    }}
-                  >
-                    {t("Hapus simpanan", "Unsave")}
-                  </button>
+                  <div>
+                    <details>
+                      <summary>Notes, tags & status</summary>
+                      <form
+                        onSubmit={async (e) => {
+                          e.preventDefault();
+                          const form = new FormData(e.currentTarget);
+                          try {
+                            await api(`saved-jobs/${job.id}`, "PATCH", {
+                              notes: form.get("notes"),
+                              tags: String(form.get("tags"))
+                                .split(",")
+                                .map((s) => s.trim())
+                                .filter(Boolean),
+                              status: form.get("status"),
+                            });
+                            setMessage("Saved job updated.");
+                            savedList.reload();
+                          } catch (e) {
+                            setError((e as Error).message);
+                          }
+                        }}
+                      >
+                        <Field label="Notes">
+                          <textarea
+                            name="notes"
+                            defaultValue={
+                              savedList.data?.find((s) => s.job.id === job.id)
+                                ?.notes ?? ""
+                            }
+                          />
+                        </Field>
+                        <Field label="Tags (comma separated)">
+                          <input
+                            name="tags"
+                            defaultValue={
+                              savedList.data
+                                ?.find((s) => s.job.id === job.id)
+                                ?.tags.join(", ") ?? ""
+                            }
+                          />
+                        </Field>
+                        <Field label="Status">
+                          <select
+                            name="status"
+                            defaultValue={
+                              savedList.data?.find((s) => s.job.id === job.id)
+                                ?.status ?? "Interested"
+                            }
+                          >
+                            {statuses.map((s) => (
+                              <option key={s}>{s}</option>
+                            ))}
+                          </select>
+                        </Field>
+                        <button>Update saved job</button>
+                      </form>
+                    </details>
+                    <button
+                      onClick={async () => {
+                        try {
+                          await api(`saved-jobs/${job.id}`, "DELETE");
+                          savedList.reload();
+                        } catch (e) {
+                          setError((e as Error).message);
+                        }
+                      }}
+                    >
+                      {t("Hapus simpanan", "Unsave")}
+                    </button>
+                  </div>
                 ) : (
                   <button onClick={() => save(job)}>
                     {t("Simpan", "Save")}
@@ -287,20 +902,29 @@ export function Jobs({ id, saved = false }: { id?: string; saved?: boolean }) {
         )}{" "}
         {!saved && (
           <div className="pagination">
-            <button disabled={page === 1} onClick={() => setPage((n) => n - 1)}>
+            <button
+              disabled={page === 1}
+              onClick={() => {
+                setEarlierJobs([]);
+                setPage((n) => n - 1);
+              }}
+            >
               {t("Sebelumnya", "Previous")}
             </button>
             <span>{page}</span>
             <button
-              disabled={page * 30 >= (list.data?.total ?? 0)}
-              onClick={() => setPage((n) => n + 1)}
+              disabled={list.loading || page * 30 >= (list.data?.total ?? 0)}
+              onClick={() => {
+                setEarlierJobs(items ?? []);
+                setPage((n) => n + 1);
+              }}
             >
-              {t("Berikutnya", "Next")}
+              {list.loading ? "Loading…" : "Load more"}
             </button>
           </div>
         )}
       </State>
-    </>
+    </div>
   );
 }
 type Application = {
@@ -314,6 +938,8 @@ type Application = {
   cvId: string | null;
   letterId: string | null;
   appliedDate: string;
+  interviewDate?: string;
+  history?: { status: string; at: string; notes: string }[];
   followUpDate: string;
   notes: string;
 };
@@ -521,6 +1147,25 @@ export function Tracker() {
                 </select>
               </Field>
             </div>
+            <Field label="Interview date">
+              <input
+                type="date"
+                value={editing.interviewDate ?? ""}
+                onChange={(e) =>
+                  setEditing({ ...editing, interviewDate: e.target.value })
+                }
+              />
+            </Field>
+            {editing.history?.length ? (
+              <details>
+                <summary>Application history</summary>
+                {editing.history.map((h, i) => (
+                  <p key={i}>
+                    {h.at} · {h.status} · {h.notes}
+                  </p>
+                ))}
+              </details>
+            ) : null}
             <Field label={t("Catatan", "Notes")}>
               <textarea
                 value={editing.notes}

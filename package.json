@@ -15,7 +15,7 @@
     "db:seed": "node --import tsx scripts/seed.ts",
     "admin:create": "node --import tsx scripts/admin.ts",
     "jobs:sync": "node --import tsx scripts/sync.ts",
-    "test": "node --import tsx --test tests/model.test.ts",
+    "test": "node --import tsx --test tests/model.test.ts tests/jobs.test.ts",
     "test:acceptance": "node --import tsx scripts/qa-runner.ts",
     "test:e2e": "playwright test"
   },
@@ -28,6 +28,7 @@
     "dotenv": "^17.2.0",
     "next": "16.4.2",
     "nodemailer": "10.2.1",
+    "openid-client": "^6.8.8",
     "pg": "^8.16.3",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",

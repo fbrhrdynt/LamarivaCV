@@ -116,7 +116,7 @@ SMTP_PORT=465
 SMTP_SECURE=true
 SMTP_USER=info@logisourcedigital.web.id
 SMTP_PASS='PASSWORD_EMAIL_INFO_ANDA'
-SMTP_FROM='Lamariva - LogiSource Digital <info@logisourcedigital.web.id>'
+SMTP_FROM='Febro Space <info@logisourcedigital.web.id>'
 
 STORAGE_PATH=./storage
 JOB_SYNC_ENABLED=true

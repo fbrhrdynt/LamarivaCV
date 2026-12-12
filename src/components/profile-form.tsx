@@ -320,6 +320,17 @@ export function ProfileForm({
 export function ProfilePage() {
   const { t } = useApp();
   const load = useLoad<Profile>("profile");
+  const cvs = useLoad<{ items: { id: string; title: string }[] }>(
+    "documents?kind=CV",
+  );
+  const [source, setSource] = useState("");
+  const [review, setReview] = useState<{
+    filled: string[];
+    preserved: string[];
+    expectedUpdatedAt: string | null;
+    sourceDocument: string;
+    sourceRevision: number;
+  } | null>(null);
   const [p, setP] = useState(emptyProfile()),
     [message, setMessage] = useState(""),
     [error, setError] = useState(""),
@@ -360,6 +371,72 @@ export function ProfilePage() {
             : t("Simpan profil", "Save profile")}
         </button>
       </div>
+      <details className="panel">
+        <summary>Merge an existing CV into your profile</summary>
+        <p>
+          Fills empty fields and adds missing entries. Existing populated fields
+          and edits are preserved. Review the CV facts before applying.
+        </p>
+        <select
+          aria-label="Source CV"
+          value={source}
+          onChange={(e) => {
+            setSource(e.target.value);
+            setReview(null);
+          }}
+        >
+          <option value="">Select CV</option>
+          {cvs.data?.items.map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.title}
+            </option>
+          ))}
+        </select>
+        <button
+          disabled={!source}
+          onClick={async () => {
+            try {
+              setReview(
+                await api("profile-sync", "POST", {
+                  documentId: source,
+                  apply: false,
+                }),
+              );
+            } catch (e) {
+              setError((e as Error).message);
+            }
+          }}
+        >
+          Preview merge
+        </button>
+        {review && (
+          <>
+            <p>Fill/add: {review.filled.join("; ") || "None"}</p>
+            <p>Preserve existing: {review.preserved.join("; ") || "None"}</p>
+            <button
+              onClick={async () => {
+                try {
+                  await api("profile-sync", "POST", {
+                    documentId: review.sourceDocument,
+                    expectedUpdatedAt: review.expectedUpdatedAt,
+                    expectedSourceRevision: review.sourceRevision,
+                    apply: true,
+                  });
+                  load.reload();
+                  setReview(null);
+                  setMessage(
+                    "Profile merged. Existing populated values preserved.",
+                  );
+                } catch (e) {
+                  setError((e as Error).message);
+                }
+              }}
+            >
+              Apply reviewed merge
+            </button>
+          </>
+        )}
+      </details>
       <Notice text={message} />
       <Notice text={error} error />
       <State loading={load.loading} error={load.error}>

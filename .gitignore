@@ -9,3 +9,7 @@ playwright-report/
 storage/
 .test-pg/
 logs/
+
+.private/
+CV_IMPORT_REPORT.md
+backups/

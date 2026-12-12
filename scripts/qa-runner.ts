@@ -7,13 +7,14 @@ import { randomBytes } from "node:crypto";
 const env = {
   ...process.env,
   DATABASE_URL: "postgresql://postgres:test@127.0.0.1:55435/template1",
-  APP_URL: "http://127.0.0.1:3035",
+  APP_URL: "http://127.0.0.1:3046",
   AUTH_SECRET: randomBytes(32).toString("hex"),
   SMTP_HOST: "127.0.0.1",
   SMTP_PORT: "2525",
   SMTP_SECURE: "false",
   SMTP_FROM: "Lamariva <test@example.test>",
   QA_MODE: "true",
+  QA_ORIGIN: "http://127.0.0.1:3046",
 };
 await rm("test-results/mail", { recursive: true, force: true });
 await mkdir("test-results/mail", { recursive: true });
@@ -72,7 +73,7 @@ try {
       "-H",
       "127.0.0.1",
       "-p",
-      "3035",
+      "3046",
     ],
     { stdio: ["ignore", "pipe", "pipe"], env },
   );
@@ -85,7 +86,7 @@ try {
   });
   for (let i = 0; i < 60; i++) {
     try {
-      const res = await fetch("http://127.0.0.1:3035/api/health");
+      const res = await fetch("http://127.0.0.1:3046/api/health");
       if (res.ok) break;
     } catch {}
     if (i === 59) throw new Error("Server not ready: " + logs);
@@ -98,6 +99,7 @@ try {
       "--test",
       "tests/model.test.ts",
       "tests/integration.test.ts",
+      "tests/jobs.test.ts",
     ]);
     await run(["node_modules/@playwright/test/cli.js", "test"]);
   } finally {

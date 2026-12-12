@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { db } from "../src/lib/db";
+import { generateJobAlerts } from "../src/lib/job-alerts";
 import { hashPassword } from "better-auth/crypto";
 import { createHash, randomUUID } from "node:crypto";
 import { emptyProfile, documentSchema } from "../src/lib/model";
 import { readdir, readFile } from "node:fs/promises";
-const origin = "http://127.0.0.1:3035";
+const origin = process.env.QA_ORIGIN ?? "http://127.0.0.1:3035";
 const pass = "QA-only-Password-2026!";
 async function call(
   path: string,
@@ -202,6 +203,208 @@ test(
       )
     ).json();
     assert.ok(app.id);
+    const preferences = {
+      defaultCvId: doc.id,
+      defaultLetterId: letter.id,
+      categories: ["maintenance"],
+      location: "Indonesia",
+      arrangement: "Remote",
+      alertFrequency: "daily",
+      searches: [{ q: "maintenance", location: "", scope: "remote-indonesia" }],
+    };
+    assert.equal(
+      (await call("job-preferences", "PUT", preferences, b)).status,
+      400,
+    );
+    assert.equal(
+      (await call("job-preferences", "PUT", preferences, a)).status,
+      200,
+    );
+    const withDefaults = await (
+      await call(
+        "applications",
+        "POST",
+        { company: "QA default", title: "QA default", status: "Interested" },
+        a,
+      )
+    ).json();
+    assert.equal(withDefaults.cvId, doc.id);
+    assert.equal(withDefaults.letterId, letter.id);
+    assert.equal(
+      (
+        await call(
+          "profile-sync",
+          "POST",
+          { documentId: doc.id, apply: false },
+          b,
+        )
+      ).status,
+      404,
+    );
+    const review = await (
+      await call(
+        "profile-sync",
+        "POST",
+        { documentId: doc.id, apply: false },
+        a,
+      )
+    ).json();
+    assert.equal(
+      (
+        await call(
+          "profile-sync",
+          "POST",
+          {
+            documentId: doc.id,
+            apply: true,
+            expectedUpdatedAt: "2000-01-01",
+            expectedSourceRevision: review.sourceRevision,
+          },
+          a,
+        )
+      ).status,
+      409,
+    );
+    assert.equal(
+      (
+        await call(
+          "profile-sync",
+          "POST",
+          {
+            documentId: doc.id,
+            apply: true,
+            expectedUpdatedAt: review.expectedUpdatedAt,
+            expectedSourceRevision: review.sourceRevision,
+          },
+          a,
+        )
+      ).status,
+      200,
+    );
+    const fixture = await db.job.create({
+      data: {
+        externalId: "qa-integration-only",
+        title: "QA Maintenance",
+        company: "QA Fixture",
+        description: "PLC maintenance troubleshooting",
+        url: "https://example.test/job",
+        source: "QA Fixture",
+        arrangement: "Remote",
+        remoteScope: "Worldwide",
+        skills: ["plc"],
+        postedAt: new Date(),
+      },
+    });
+    assert.equal(
+      (await call("saved-jobs", "POST", { jobId: fixture.id }, a)).status,
+      200,
+    );
+    assert.equal(
+      (
+        await call(
+          `saved-jobs/${fixture.id}`,
+          "PATCH",
+          { notes: "private", tags: ["priority"], status: "Interested" },
+          b,
+        )
+      ).status,
+      404,
+    );
+    assert.equal(
+      (
+        await call(
+          `saved-jobs/${fixture.id}`,
+          "PATCH",
+          { notes: "private", tags: ["priority"], status: "Applied" },
+          a,
+        )
+      ).status,
+      200,
+    );
+    await db.job.update({
+      where: { id: fixture.id },
+      data: { canonicalKey: "qa-shared-url" },
+    });
+    const duplicateJob = await db.job.create({
+      data: {
+        ...fixture,
+        id: undefined,
+        externalId: "qa-duplicate",
+        canonicalKey: "qa-shared-url",
+      },
+    });
+    const deduplicated = await (await call("jobs?company=QA%20Fixture")).json();
+    assert.equal(deduplicated.total, 1);
+    assert.equal(await db.job.count({ where: { company: "QA Fixture" } }), 2);
+    await db.job.delete({ where: { id: duplicateJob.id } });
+    const industryResult = await (
+      await call(
+        "jobs?category=Maintenance&company=QA%20Fixture&title=Maintenance",
+      )
+    ).json();
+    assert.ok(
+      industryResult.items.some((j: { id: string }) => j.id === fixture.id),
+    );
+    const unrelatedIndustry = await (
+      await call("jobs?category=Mining&company=QA%20Fixture")
+    ).json();
+    assert.equal(unrelatedIndustry.total, 0);
+    await generateJobAlerts();
+    const digest = await db.jobAlert.findMany({ where: { userId: id } });
+    assert.equal(digest.length, 1);
+    assert.equal(digest[0].jobId, fixture.id);
+    await db.jobPreference.update({
+      where: { userId: id },
+      data: { lastDigestAt: new Date(Date.now() - 2 * 86400000) },
+    });
+    await generateJobAlerts();
+    assert.equal(await db.jobAlert.count({ where: { userId: id } }), 1);
+    const results = await (
+      await call("jobs?scope=remote-indonesia&q=QA&sort=relevance")
+    ).json();
+    assert.ok(results.items.some((j: { id: string }) => j.id === fixture.id));
+    assert.equal(
+      (await call("recommendations", "GET", undefined, a)).status,
+      200,
+    );
+    assert.equal(
+      (
+        await call(
+          "admin/providers",
+          "POST",
+          {
+            kind: "adzuna",
+            source: "sg",
+            active: false,
+            intervalHours: 24,
+            credentials: { app_id: "fixture", app_key: "fixture-secret" },
+          },
+          admin,
+        )
+      ).status,
+      403,
+    );
+    const providerResponse = await call(
+      "admin/providers",
+      "POST",
+      {
+        kind: "adzuna",
+        source: "sg",
+        active: false,
+        intervalHours: 24,
+        credentials: { app_id: "fixture", app_key: "fixture-secret" },
+      },
+      admin,
+      { "x-admin-password": pass },
+    );
+    assert.equal(providerResponse.status, 200);
+    assert.ok(!(await providerResponse.text()).includes("fixture-secret"));
+    assert.ok(
+      !(
+        await (await call("admin/providers", "GET", undefined, admin)).text()
+      ).includes("fixture-secret"),
+    );
+
     assert.equal(
       (
         await call(
@@ -224,6 +427,11 @@ test(
       ).status,
       400,
     );
+    const history = (
+      await (await call("applications", "GET", undefined, a)).json()
+    ).items.find((x: { id: string }) => x.id === app.id).history;
+    assert.equal(history.length, 2);
+    assert.equal(history[1].status, "Interview");
     const protectedEdit = await call(
       "admin/users",
       "PATCH",

@@ -1595,3 +1595,204 @@
     scroll-behavior: auto !important;
   }
 }
+/* Job discovery controls must fit narrow Safari viewports. */
+.job-filters > *,
+.job-list article > *,
+.panel .row > * {
+  min-width: 0;
+}
+.job-description,
+.file-info small,
+.job-list p,
+.panel p {
+  overflow-wrap: anywhere;
+}
+.job-filters input,
+.job-filters select,
+.panel select {
+  max-width: 100%;
+}
+@media (max-width: 600px) {
+  .job-list article {
+    flex-wrap: wrap;
+  }
+  .panel .row {
+    flex-wrap: wrap;
+  }
+  .panel .row input {
+    width: 100%;
+  }
+}
+/* Jobs 2.1: compact discovery and accessible mobile filters. */
+.job-search {
+  display: flex;
+  gap: 8px;
+  margin: 12px 0;
+}
+.job-search input {
+  flex: 1;
+  min-width: 0;
+  font-size: 16px;
+}
+.job-search button {
+  padding: 8px 12px;
+  min-height: 44px;
+}
+.industry-chips {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 4px 0 12px;
+  max-width: 100%;
+}
+.industry-chips button {
+  white-space: nowrap;
+  flex-shrink: 0;
+  min-height: 44px;
+  padding: 6px 12px;
+}
+.industry-chips button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.job-filter-overlay {
+  position: fixed;
+  inset: 0;
+  background: #0007;
+  z-index: 100;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 20px;
+}
+.job-filter-dialog {
+  background: var(--surface, #fff);
+  color: var(--ink, #182a25);
+  padding: 20px;
+  border-radius: 12px;
+  width: min(850px, 100%);
+  max-height: 90dvh;
+  overflow: auto;
+}
+.job-filter-dialog .job-filters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.job-filter-dialog input,
+.job-filter-dialog select {
+  font-size: 16px;
+  width: 100%;
+  min-width: 0;
+}
+.job-filter-dialog h2 {
+  font-size: 18px;
+  margin: 0;
+}
+.job-list article {
+  padding: 14px;
+  gap: 12px;
+}
+.job-list h2 {
+  font-size: 17px;
+  line-height: 1.35;
+  margin: 4px 0;
+}
+.job-list p {
+  font-size: 13px;
+  margin: 5px 0;
+}
+.job-list small {
+  font-size: 12px;
+  display: block;
+}
+.job-list article > div {
+  min-width: 0;
+}
+.job-list a {
+  overflow-wrap: anywhere;
+}
+.job-preferences {
+  margin: 10px 0;
+  font-size: 13px;
+}
+.job-search ~ .page-heading h1 {
+  font-size: 24px;
+}
+@media (max-width: 600px) {
+  .job-filter-overlay {
+    padding: 0;
+  }
+  .job-filter-dialog {
+    width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    padding: 16px;
+  }
+  .job-filter-dialog .job-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .job-search {
+    flex-wrap: wrap;
+  }
+  .job-search input {
+    flex-basis: 100%;
+  }
+  .job-list h2 {
+    font-size: 16px;
+  }
+  .job-list article {
+    padding: 12px;
+  }
+  .page-heading:has(+ .job-preferences) h1 {
+    font-size: 24px;
+  }
+  .page-heading:has(+ .job-preferences) p {
+    font-size: 13px;
+  }
+}
+.career-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.career-links a {
+  font-size: 14px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+}
+.employer-careers {
+  padding: 12px;
+  font-size: 13px;
+}
+.job-skeleton {
+  padding: 24px;
+  background: var(--surface);
+  animation: jobs-pulse 1s ease-in-out infinite alternate;
+}
+@keyframes jobs-pulse {
+  to {
+    opacity: 0.45;
+  }
+}
+.job-filter-dialog {
+  overscroll-behavior: contain;
+}
+.jobs-discovery > .page-heading {
+  margin-bottom: 12px;
+}
+.jobs-discovery > .page-heading h1 {
+  font-size: clamp(22px, 3vw, 28px);
+  line-height: 1.25;
+}
+.jobs-discovery > .page-heading p {
+  font-size: 13px;
+  margin: 6px 0;
+}
+.jobs-discovery input,
+.jobs-discovery select,
+.jobs-discovery textarea {
+  font-size: 16px;
+}
